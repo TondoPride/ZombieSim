@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbreak Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: tense survival game, a county emergency-ops terminal at night.
+   IDEA: a living top-down diorama of a town falling apart, watched like a disaster feed.
+   PICTURE: the animated map itself, full-bleed, with dossier panels beside it.
+   COLOUR and TYPE: pine-charcoal ground, bone text, cyan survivors, sick-green dead, magenta infection, blood-red alerts; Barlow Condensed + Barlow.
+   LAYOUT: command bar, map with minimap and HUD, tabbed case-file panel; stacks under 900px. */
+:root{color-scheme:dark;--bg:#0d1311;--panel:#141c19;--panel2:#1a2420;--line:#28352f;--ink:#ebe6d8;--mute:#98a29a;--hum:#5cc8e8;--zom:#9ccc3c;--inf:#e0609a;--dead:#77736b;--red:#e5484d;--gold:#ffd28a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:600;letter-spacing:.01em;margin:0}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;min-height:34px}
+button:hover{border-color:#4a5c54}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--hum);outline-offset:1px}
+button.on{background:#24403a;border-color:var(--hum)}
+button:disabled{opacity:.45;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-rows:auto 1fr;height:100vh}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:7px 12px;border-bottom:1px solid var(--line);background:#0f1714}
+.bar h1{font-size:25px;line-height:1;font-weight:800}
+.bar h1 span{color:var(--red)}
+.clock{font-family:"Barlow Condensed";font-size:20px;font-weight:600;white-space:nowrap}
+.wx{font-size:13px;color:var(--mute);white-space:nowrap}
+.phase{font-family:"Barlow Condensed";font-size:15px;padding:3px 9px;border-radius:99px;background:#2a1a1c;color:#ffb3b5;white-space:nowrap}
+.phase.rp{background:#3a2e12;color:var(--gold)}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;font-size:14px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.ctl{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.ctl button{padding:4px 9px}
+.ctl .sep{width:1px;background:var(--line);margin:0 3px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 410px;min-height:0}
+@media(max-width:900px){body{overflow:auto}.app{height:auto}.main{grid-template-columns:1fr}.stage{height:64vh}.side{height:auto}}
+</style>
+<div class="app">
+<header class="bar">
+  <h1>Outbreak<span>.</span>sim</h1>
+  <div class="clock" id="clock">Day 1 · 08:00</div>
+  <div class="wx" id="wx">Clear skies</div>
+  <div class="phase" id="phase">Silent spread</div>
+  <div class="chips" id="chips"></div>
+  <div class="ctl">
+    <button id="bPause" title="Pause (P)">Pause</button>
+    <button data-sp="1" class="on">1×</button><button data-sp="3">3×</button><button data-sp="8">8×</button><button data-sp="20">20×</button>
+    <span class="sep"></span>
+    <button id="bReplay" title="Rewind and watch what happened">Replay</button>
+    <button id="bSave">Save / Load</button>
+    <span class="sep"></span>
+    <button id="bSound" class="on" title="Sound">Sound</button>
+    <button id="bMini" class="on" title="Minimap (M)">Map</button>
+    <button id="bReveal" class="on" title="Show infections nobody in the world knows about yet">Infections</button>
+    <button id="bLabels" title="Building and person labels">Labels</button>
+    <button id="bHelp">Controls</button>
+    <button id="bNew">New game</button>
+  </div>
+</header>
+<div class="main">
+<style>
+.stage{position:relative;overflow:hidden;background:#070a09;touch-action:none}
+.stage>canvas#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#mini{position:absolute;right:10px;top:10px;border:1px solid #3a4a44;border-radius:4px;background:#0a0f0d;box-shadow:0 4px 16px rgba(0,0,0,.5);cursor:pointer}
+.zoom{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:4px}
+.zoom button{width:40px;height:40px;font-size:20px;padding:0;background:rgba(20,28,25,.85)}
+.legend{position:absolute;left:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;background:rgba(13,19,17,.82);padding:6px 10px;border-radius:6px;border:1px solid var(--line);max-width:calc(100% - 70px)}
+.legend span{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.hud{position:absolute;left:10px;top:10px;width:300px;background:rgba(13,19,17,.93);border:1px solid var(--gold);border-radius:8px;padding:10px 12px;display:none;font-size:13px}
+.hud.show{display:block}
+.hud h3{font-size:20px}
+.hud .row{display:flex;justify-content:space-between;gap:8px}
+.meter{height:6px;background:#26302c;border-radius:3px;overflow:hidden;margin:2px 0 6px}
+.meter i{display:block;height:100%}
+.hud .msg{color:var(--gold);min-height:18px;margin-top:4px}
+@media(max-width:600px){.hud{width:220px;padding:8px}.hud .keyhint{display:none}#mini{display:none}}
+.toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:#2a1a1c;border:1px solid var(--red);color:#ffd7d8;padding:7px 14px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;max-width:80%;text-align:center}
+.toast.show{opacity:1}
+.banner{position:absolute;left:0;right:0;top:22%;text-align:center;pointer-events:none;opacity:0;transform:translateY(8px);transition:opacity .5s,transform .5s}
+.banner.show{opacity:1;transform:none}
+.banner h2{font-size:clamp(34px,6vw,64px);font-weight:800;line-height:1;text-transform:none;color:#f4efe2;text-shadow:0 3px 24px rgba(0,0,0,.9),0 0 2px #000}
+.banner p{margin:6px 0 0;font-size:17px;color:#e8d8c0;text-shadow:0 2px 10px #000}
+.banner::before{content:"";display:block;width:80px;height:3px;background:var(--red);margin:0 auto 12px}
+.offer{position:absolute;right:10px;bottom:150px;width:300px;background:rgba(16,24,21,.96);border:1px solid var(--gold);border-radius:8px;padding:12px;display:none;font-size:14px}
+.offer.show{display:block}
+.offer .who{font-family:"Barlow Condensed";font-size:18px}
+.offer .q{margin:6px 0 10px;font-size:15px}
+.offer .row{display:flex;gap:6px}
+.offer .t{height:3px;background:var(--gold);margin-top:8px;transition:width 1s linear}
+.rpbar{position:absolute;left:10px;right:60px;bottom:10px;background:rgba(14,20,18,.95);border:1px solid var(--gold);border-radius:8px;padding:8px 12px;display:none;gap:10px;align-items:center;flex-wrap:wrap}
+.rpbar.show{display:flex}
+.rpbar .tl{position:relative;flex:1;min-width:180px;height:34px}
+.rpbar .tl canvas{position:absolute;left:0;right:0;top:0;width:100%;height:14px;pointer-events:none}
+.rpbar input[type=range]{position:absolute;left:0;right:0;bottom:0;width:100%;accent-color:var(--gold)}
+.rpbar .rt{font-family:"Barlow Condensed";font-size:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rpbar select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px}
+</style>
+<section class="stage" id="stage">
+  <canvas id="cv"></canvas>
+  <canvas id="mini" title="Click to jump"></canvas>
+  <div class="hud" id="hud"></div>
+  <div class="banner" id="banner"><h2></h2><p></p></div>
+  <div class="toast" id="toast"></div>
+  <div class="offer" id="offer"></div>
+  <div class="legend" id="legend">
+    <span><i class="dot" style="background:#d8d2c2"></i>Unaware</span>
+    <span><i class="dot" style="background:var(--hum)"></i>Survivor</span>
+    <span><i class="dot" style="background:var(--inf)"></i>Infected</span>
+    <span><i class="dot" style="background:var(--zom)"></i>Zombie</span>
+    <span><i class="dot" style="background:transparent;box-shadow:0 0 0 2px #e2a54a inset"></i>Group ring</span>
+  </div>
+  <div class="rpbar" id="rpbar">
+    <button id="rpPlay">Pause</button>
+    <select id="rpSpeed" aria-label="Replay speed"><option value="2">2×</option><option value="6" selected>6×</option><option value="20">20×</option><option value="60">60×</option></select>
+    <div class="tl"><canvas id="rpMarks"></canvas><input type="range" id="rpSlider" min="0" max="1000" step="1" value="1000" aria-label="Replay position"></div>
+    <span class="rt" id="rpTime">D1 08:00</span>
+    <button id="rpExit">Back to live</button>
+  </div>
+  <div class="zoom"><button id="zIn" aria-label="Zoom in">+</button><button id="zOut" aria-label="Zoom out">−</button><button id="zFit" aria-label="Fit map" style="font-size:13px">Fit</button></div>
+</section>
+<style>
+.side{border-left:1px solid var(--line);background:var(--panel);display:grid;grid-template-rows:auto 1fr;min-height:0;height:100%}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;border-radius:0;background:none;padding:10px 2px;font-family:"Barlow Condensed";font-size:16px;color:var(--mute);border-bottom:2px solid transparent;min-height:44px}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--red)}
+.pane{overflow:auto;padding:12px 14px;display:none}
+.pane.on{display:block}
+.big{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.big div{background:var(--panel2);border-radius:6px;padding:6px 8px}
+.big b{display:block;font-family:"Barlow Condensed";font-size:28px;line-height:1.05;font-variant-numeric:tabular-nums}
+.big small{color:var(--mute);font-size:13px}
+.fig{position:relative;height:180px;margin:4px 0 10px;background:var(--panel2);border-radius:6px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.sec{font-size:18px;margin:14px 0 6px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:4px 5px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--mute);font-weight:500;cursor:pointer;position:sticky;top:0;background:var(--panel)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr[data-id],tbody tr[data-v],tbody tr[data-f]{cursor:pointer}tbody tr:hover{background:#1e2a26}
+tr.selrow{background:#22332e}
+.rtools{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.rtools input,.rtools select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:16px;min-height:38px}
+.rtools input{flex:1}
+.rwrap{overflow:auto;max-height:calc(100vh - 210px)}
+.feed{list-style:none;margin:0;padding:0;font-size:13.5px}
+.feed li{padding:5px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:72px 1fr;gap:6px}
+.feed time{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.feed .bad{color:#ffb3b5}.feed .good{color:#b6e6f5}.feed .grp{color:#f0cc8c}.feed .dip{color:#d6b8ff}
+.pgrid{display:grid;grid-template-columns:96px 1fr 34px;gap:2px 8px;align-items:center;font-size:13.5px}
+.pgrid .meter{margin:0}
+.pgrid .v{text-align:right;font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:13.5px}
+.kv div{display:flex;justify-content:space-between;gap:6px;border-bottom:1px dashed var(--line);padding:2px 0}
+.kv span{color:var(--mute)}
+.ph h2{font-size:26px;line-height:1.05}
+.status{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px;margin-top:4px}
+.pbtns{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.empty{color:var(--mute);padding:30px 0;text-align:center}
+.muted{color:var(--mute)}
+.gcard{background:var(--panel2);border-radius:8px;padding:10px 12px;margin-bottom:8px;border-left:4px solid}
+.gcard h3{font-size:19px;display:flex;justify-content:space-between;gap:6px}
+.gcard .meta{font-size:13px;color:var(--mute);margin:2px 0 6px}
+.rels{display:flex;flex-wrap:wrap;gap:4px}
+.rel{font-size:12px;padding:2px 7px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.rel.Hostile{border-color:#e5484d;color:#ffb3b5}.rel.Allied{border-color:#5cc8e8;color:#b6e6f5}.rel.Wary{color:#e8c890}
+.minibar{display:inline-block;width:60px;height:6px;background:#26302c;border-radius:3px;vertical-align:middle;overflow:hidden}
+.minibar i{display:block;height:100%}
+</style>
+<aside class="side">
+  <nav class="tabs" id="tabs">
+    <button data-t="ov" class="on">Overview</button><button data-t="ro">Roster</button><button data-t="pe">Person</button><button data-t="gr">Groups</button><button data-t="ev">Log</button>
+  </nav>
+  <div class="pane on" id="p-ov">
+    <div class="big" id="bigCounts"></div>
+    <h3 class="sec">Population over time</h3>
+    <div class="fig"><canvas id="chart"></canvas></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><button id="cpTimeline">Copy timeline CSV</button><button id="cpRoster2">Copy roster CSV</button></div>
+    <h3 class="sec">World</h3>
+    <div class="kv" id="worldKv"></div>
+    <h3 class="sec">Most zombie kills</h3>
+    <div id="topKills"></div>
+    <h3 class="sec">Recent events</h3>
+    <ul class="feed" id="miniFeed"></ul>
+  </div>
+  <div class="pane" id="p-ro">
+    <div class="rtools">
+      <input id="rSearch" placeholder="Search name or job" aria-label="Search roster">
+      <select id="rFilter" aria-label="Filter roster">
+        <option value="all">Everyone</option><option value="alive">Living</option><option value="aware">Aware survivors</option><option value="inf">Infected</option><option value="z">Zombies</option><option value="dead">Dead</option><option value="grp">In a group</option>
+      </select>
+      <button id="cpRoster">Copy CSV</button>
+    </div>
+    <div class="muted" id="rCount" style="font-size:13px;margin-bottom:4px"></div>
+    <div class="rwrap"><table id="roster"><thead></thead><tbody></tbody></table></div>
+  </div>
+  <div class="pane" id="p-pe"><div class="empty">Click a person on the map or in the roster to open their file.</div></div>
+  <div class="pane" id="p-gr"></div>
+  <div class="pane" id="p-ev"><ul class="feed" id="feed"></ul></div>
+</aside>
+</div>
+</div>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(4,7,6,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.modal.show{display:flex}
+#setup{background:rgba(4,7,6,.55);backdrop-filter:blur(2px)}
+.card{background:rgba(20,28,25,.97);border:1px solid var(--line);border-radius:10px;max-width:780px;width:100%;max-height:calc(100vh - 32px);overflow:auto;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.card h2{font-size:40px;line-height:1.02;text-wrap:balance}
+.card .lead{color:var(--mute);margin:6px 0 16px;max-width:64ch}
+.kicker{font-family:"Barlow Condensed";color:var(--red);font-size:17px;font-weight:600}
+.presets{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 22px}
+@media(max-width:600px){.form{grid-template-columns:1fr}.card{padding:16px}.card h2{font-size:30px}}
+.f label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:3px}
+.f label output{font-variant-numeric:tabular-nums;color:var(--hum);font-weight:600}
+.f input[type=range]{width:100%;accent-color:var(--red);height:28px}
+.f select,.f input[type=text],.f input[type=number]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:16px}
+.f small{color:var(--mute);font-size:12.5px;display:block;margin-top:2px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px}
+.chk input{width:20px;height:20px;accent-color:var(--red)}
+.go{margin-top:18px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.primary{background:var(--red)!important;border-color:var(--red)!important;color:#fff;font-weight:600;padding:9px 20px;min-height:44px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:14px}
+kbd{font-family:inherit;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 6px;font-size:13px;white-space:nowrap}
+textarea{width:100%;height:200px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:12px/1.4 ui-monospace,monospace}
+.slots{display:grid;gap:8px}
+.slot{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--panel2);border-radius:8px;padding:10px 12px;flex-wrap:wrap}
+.slot b{font-family:"Barlow Condensed";font-size:18px}
+.slot .meta{font-size:13px;color:var(--mute)}
+.slot .btns{display:flex;gap:6px}
+.nego .opt{background:var(--panel2);border-radius:8px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.nego .opt h3{font-size:18px}
+.nego .opt p{margin:0;font-size:13px;color:var(--mute)}
+.nego .trade{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px}
+.nego .trade select,.nego .trade input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px;font-size:15px}
+.nego .trade input{width:62px}
+.odds{font-family:"Barlow Condensed";font-size:18px;min-width:52px;text-align:right}
+.nego .res{min-height:24px;color:var(--gold);margin-top:6px;font-size:15px}
+.vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:8px 0 14px;font-size:14px}
+.vs .side2{background:var(--panel2);border-radius:8px;padding:8px 10px}
+</style>
+<div class="modal show" id="setup">
+  <div class="card">
+    <div class="kicker">Zombie outbreak simulator</div>
+    <h2>Every resident remembers who they trust. Most won't make it to day three.</h2>
+    <p class="lead">Each person has a name, a job, a home and nine traits that shape how they face the dead and each other. Survivors form groups, bargain, raid one another, farm, scavenge and drive. You can watch it all unfold, or step in and play as any one of them.</p>
+    <div class="presets">
+      <button data-pre="town">Quiet town: 160 people, 1 infected</button>
+      <button data-pre="city">City outbreak: 450 people, 4 infected</button>
+      <button data-pre="region">Town and city: 600 people, 5 infected</button>
+    </div>
+    <form class="form" id="cfgForm">
+      <div class="f"><label for="cMap">Map</label><select id="cMap"><option value="town">Small town</option><option value="city">City</option><option value="region" selected>Town and city, linked by highway</option></select></div>
+      <div class="f"><label for="cSeed">World seed</label><input type="text" id="cSeed" value="1983"><small>Same seed, same map and people.</small></div>
+      <div class="f"><label for="cPop">Starting population <output id="oPop"></output></label><input type="range" id="cPop" min="40" max="1000" step="10" value="600"></div>
+      <div class="f"><label for="cInf">Initially infected <output id="oInf"></output></label><input type="range" id="cInf" min="1" max="60" value="5"><small>They don't know yet. Neither does anyone else.</small></div>
+      <div class="f"><label for="cIncMin">Incubation, shortest (hours) <output id="oIncMin"></output></label><input type="range" id="cIncMin" min="0.5" max="24" step="0.5" value="1"></div>
+      <div class="f"><label for="cIncMax">Incubation, longest (hours) <output id="oIncMax"></output></label><input type="range" id="cIncMax" min="1" max="48" step="1" value="6"></div>
+      <div class="f"><label for="cBite">Chance a bite infects <output id="oBite"></output></label><input type="range" id="cBite" min="0.05" max="1" step="0.05" value="0.75"></div>
+      <div class="f"><label for="cZs">Zombie speed <output id="oZs"></output></label><input type="range" id="cZs" min="0.5" max="2" step="0.1" value="1"><small>1.0 = a shambling walk. Above 1.6 they outrun tired people.</small></div>
+      <div class="f"><label for="cZhp">Zombie toughness (HP) <output id="oZhp"></output></label><input type="range" id="cZhp" min="20" max="200" step="10" value="70"></div>
+      <div class="f"><label for="cGuns">Households with a firearm <output id="oGuns"></output></label><input type="range" id="cGuns" min="0" max="0.8" step="0.05" value="0.2"></div>
+      <div class="f"><label for="cBc">Emergency broadcast after (hours) <output id="oBc"></output></label><input type="range" id="cBc" min="0" max="72" step="1" value="14"><small>0 = never. Airs early if the dead reach 8% of the population.</small></div>
+      <div class="f"><label for="cStart">Start time <output id="oStart"></output></label><input type="range" id="cStart" min="0" max="23" step="1" value="8"></div>
+      <div class="f chk"><input type="checkbox" id="cRise"><label for="cRise" style="margin:0">Everyone who dies rises, bitten or not</label></div>
+      <div class="f chk"><input type="checkbox" id="cCtrl"><label for="cCtrl" style="margin:0">Play as a random survivor from the start</label></div>
+    </form>
+    <div class="go"><button id="loadFromSetup">Load a saved game</button><button id="cancelSetup" style="display:none">Back to game</button><button class="primary" id="startBtn">Start the outbreak</button></div>
+  </div>
+</div>
+<div class="modal" id="help">
+  <div class="card">
+    <h2>Controls</h2>
+    <p class="lead">Select anyone on the map or in the roster, then press <b>Take control</b> on their file to play as them. The rest of the world keeps simulating around you.</p>
+    <div class="keys">
+      <kbd>Drag / wheel</kbd><span>Pan and zoom (right-drag pans while you control someone). Click the minimap to jump.</span>
+      <kbd>Click</kbd><span>Select a person · while controlling, fire at whoever is under the cursor</span>
+      <kbd>P</kbd><span>Pause / resume · <kbd>M</kbd> toggle minimap</span>
+      <kbd>W A S D</kbd><span>Move (arrows work too) · hold <kbd>Shift</kbd> to sprint</span>
+      <kbd>Space</kbd><span>Melee the nearest zombie · in a vehicle: sound the horn</span>
+      <kbd>X</kbd><span>Get in or out of the nearest vehicle. Nearby members of your group ride along.</span>
+      <kbd>W / S · A / D</kbd><span>While driving: accelerate, brake or reverse · steer. Run zombies over above walking speed.</span>
+      <kbd>U</kbd><span>On foot next to a car: siphon its fuel into cans · in a vehicle: pour your fuel cans in</span>
+      <kbd>E</kbd><span>Search the building you're in, or a body's belongings (gas stations have fuel)</span>
+      <kbd>F</kbd><span>In a field: plant, tend or harvest · on open grass: till a new garden plot (2 materials)</span>
+      <kbd>N</kbd><span>Negotiate with the nearest person: trade, alliance, recruit, join, or threaten</span>
+      <kbd>B</kbd><span>Barricade the nearest door (3 materials) · <kbd>C</kbd> craft a weapon · <kbd>V</kbd> craft ammo</span>
+      <kbd>Q</kbd><span>Eat · <kbd>H</kbd> use a medkit · <kbd>G</kbd> give 2 food to the nearest person</span>
+      <kbd>R</kbd><span>Recruit a loner into your group · <kbd>T</kbd> make this building your base · <kbd>Y</kbd> toggle follow me</span>
+      <kbd>Esc</kbd><span>Release control</span>
+    </div>
+    <div class="go"><button class="primary" id="closeHelp">Got it</button></div>
+  </div>
+</div>
+<div class="modal" id="saveM">
+  <div class="card">
+    <h2>Save and load</h2>
+    <p class="lead">Saves stay in this browser. The game also saves automatically every six in-game hours. Use export to move a game to another device or keep a backup.</p>
+    <div class="slots" id="slots"></div>
+    <h3 class="sec">Export or import</h3>
+    <div class="chk" style="margin-bottom:8px"><input type="checkbox" id="expReplay" checked><label for="expReplay">Include the replay in the export (much larger)</label></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button id="expBtn">Copy save to clipboard</button><button id="impShow">Paste a save…</button></div>
+    <div id="impBox" style="display:none"><textarea id="impTxt" placeholder="Paste exported save text here"></textarea><div class="go" style="margin-top:8px"><button id="impBtn" class="primary">Load pasted save</button></div></div>
+    <div class="muted" id="saveMsg" style="min-height:20px;margin-top:6px"></div>
+    <div class="go"><button id="closeSave">Close</button></div>
+  </div>
+</div>
+<div class="modal" id="negoM"><div class="card nego" id="negoCard"></div></div>
+<div class="modal" id="endM"><div class="card" id="endCard"></div></div>
+<div class="modal" id="copyM"><div class="card"><h2 style="font-size:28px">Copy data</h2><p class="lead">Clipboard access was blocked, so select all of this text and copy it yourself.</p><textarea id="copyTxt"></textarea><div class="go"><button class="primary" id="closeCopy">Close</button></div></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+<script src="engine.js"></script>
+<script src="view.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
